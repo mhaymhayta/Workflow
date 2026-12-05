@@ -145,6 +145,15 @@ input,select,textarea{font-family:inherit}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .toast.ok{border-color:rgba(52,199,89,.4);color:var(--green)}
 .toast.err{border-color:rgba(255,69,58,.4);color:var(--red)}
+.year-bar{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.year-bar::-webkit-scrollbar{display:none}
+.year-chip{padding:6px 14px;border-radius:20px;border:1.5px solid var(--border);background:var(--bg2);color:var(--text3);font-size:12px;font-weight:600;font-family:'IBM Plex Mono',monospace;white-space:nowrap;flex-shrink:0}
+.year-chip.active{border-color:var(--green);background:var(--green-dim);color:var(--green)}
+.carry-tag{font-size:10px;background:var(--blue-dim);color:var(--teal);padding:2px 8px;border-radius:8px;font-weight:600;white-space:nowrap}
+.sum-row{display:flex;justify-content:space-between;align-items:center}
+.sum-cust{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;color:var(--text2)}
+.sum-cust span:last-child{font-family:'IBM Plex Mono',monospace}
+.sim-banner{margin:12px 16px 0;background:var(--blue-dim);border:1px solid rgba(10,132,255,.4);border-radius:var(--card-r);padding:8px 14px;font-size:12px;color:var(--blue)}
 @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .loading-bar{height:2px;background:linear-gradient(90deg,var(--green),var(--teal));position:fixed;top:0;left:0;z-index:9999;animation:loadBar 1.2s ease-in-out infinite}
 @keyframes loadBar{0%{width:0;opacity:1}60%{width:80%;opacity:1}100%{width:100%;opacity:0}}
@@ -251,6 +260,49 @@ const CHIP_CFG = {
 
 let jobs = [], currentTab = 'todo', selectedJob = null, doneSort = 'invoice';
 
+// ===== ปี =====
+// ทดสอบได้โดยเปิด URL แบบ ...index.html?today=2027-01-15 (จำลองวันที่) — ปกติไม่ต้องใส่
+const SIM_TODAY = (() => {
+  const p = new URLSearchParams(location.search).get('today');
+  const d = p ? new Date(p + 'T12:00:00') : null;
+  return d && !isNaN(d) ? d : null;
+})();
+function NOW() { return SIM_TODAY ? new Date(SIM_TODAY) : new Date(); }
+// คำนวณปีใหม่ทุกครั้ง — ถ้าเปิดแอปค้างไว้ข้ามคืน 31 ธ.ค. ปีจะเปลี่ยนเองโดยไม่ต้องรีโหลด
+let CUR_YEAR = NOW().getFullYear();
+let selectedYear = CUR_YEAR;
+function refreshYear() {
+  const y = NOW().getFullYear();
+  if (y !== CUR_YEAR) { if (selectedYear === CUR_YEAR) selectedYear = y; CUR_YEAR = y; }
+}
+
+function yearFrom(d) {
+  if (!d) return null;
+  const s = String(d).trim();
+  let y;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) y = Number(s.slice(0,4));       // 2026-06-10 → อ่านปีตรงๆ ไม่ผ่าน timezone
+  else { const dt = new Date(d); if (isNaN(dt)) return null; y = dt.getFullYear(); }
+  if (y > 2400) y -= 543;                                              // กันกรณีวันที่เป็น พ.ศ.
+  return y;
+}
+// แปลงวันที่ให้อยู่ในรูป yyyy-mm-dd สำหรับช่อง date ในฟอร์ม (ถ้ารูปแบบไม่ตรง ช่องจะว่างแล้วบันทึกทับวันที่เดิม)
+function toDateInput(d) {
+  if (!d) return '';
+  const s = String(d).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s) && !/T\d{2}:\d{2}.*Z$/.test(s)) return s.slice(0,10);
+  const dt = new Date(d);
+  if (isNaN(dt)) return '';
+  return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+}
+function todayStr() { return toDateInput(NOW()); }
+// งานจบแล้ว → ปีของวันที่เงินเข้า / งานยกเลิก → ปีที่เปลี่ยนสถานะ / หาไม่เจอ → ปีปัจจุบัน
+function jobYear(j) {
+  if (j.status === DONE_STATUS) return yearFrom(j.payment_date) || yearFrom(j.status_date) || yearFrom(j.invoice_date) || CUR_YEAR;
+  if (isCancel(j.status))       return yearFrom(j.status_date) || yearFrom(j.receive_date) || CUR_YEAR;
+  return CUR_YEAR;
+}
+function setYear(y) { selectedYear = y; renderAll(); }
+
 async function apiGet(action) {
   const r = await fetch(`${API_URL}?action=${action}`, { cache: 'no-cache' });
   return r.json();
@@ -277,12 +329,21 @@ function saveLocal(j) { try { localStorage.setItem('jf_jobs', JSON.stringify(j))
 function loadLocal()  { try { return JSON.parse(localStorage.getItem('jf_jobs')); } catch(_) { return null; } }
 
 function renderAll() {
+  refreshYear();
   // สถานะที่ไม่รู้จัก (เช่นชื่อเก่า) ให้อยู่ในต้องทำ จะได้ไม่หายจากทุกแท็บ
-  const cancel  = jobs.filter(j => isCancel(j.status));
+  const cancelAll = jobs.filter(j => isCancel(j.status));
   const action  = jobs.filter(j => !WAIT_IDS.includes(j.status) && !DOC_IDS.includes(j.status) && j.status !== DONE_STATUS && !isCancel(j.status));
   const docs    = jobs.filter(j => DOC_IDS.includes(j.status));
   const waiting = jobs.filter(j => WAIT_IDS.includes(j.status));
-  const done    = jobs.filter(j => j.status === DONE_STATUS);
+  const doneAll = jobs.filter(j => j.status === DONE_STATUS);
+
+  // แยกปี: งานที่ยังไม่จบโชว์ตลอด / จบแล้ว+ยกเลิก โชว์เฉพาะปีที่เลือก
+  const years = [...new Set([CUR_YEAR, ...doneAll.map(jobYear), ...cancelAll.map(jobYear)])].sort((a,b) => b - a);
+  if (!years.includes(selectedYear)) selectedYear = CUR_YEAR;
+  const done       = doneAll.filter(j => jobYear(j) === selectedYear);
+  const cancel     = cancelAll.filter(j => jobYear(j) === selectedYear);
+  const doneThisYr = doneAll.filter(j => jobYear(j) === CUR_YEAR);
+  const activeAll  = [...action, ...waiting, ...docs];
 
   // Sort action: priority steps first
   action.sort((a,b) => {
@@ -294,13 +355,15 @@ function renderAll() {
 
   document.getElementById('st-action').textContent  = action.length;
   document.getElementById('st-waiting').textContent = waiting.length;
-  document.getElementById('st-done').textContent    = done.length;
+  document.getElementById('st-done').textContent    = doneThisYr.length;
   document.getElementById('st-doc').textContent     = docs.length;
-  document.getElementById('topbar-sub').textContent = `${jobs.length} งาน · ${timeAgo()}`;
+  document.getElementById('topbar-sub').textContent = `${CUR_YEAR} · ${activeAll.length} งานที่ยังไม่จบ · ${timeAgo()}`;
 
   const alertArea = document.getElementById('alert-area');
   const stale = waiting.filter(j => j.status === 'รอลูกค้าคอมเม้น' && daysSince(j.status_date) >= 14);
-  alertArea.innerHTML = stale.length ? `<div class="alert-banner">⚠️ ${stale.length} งาน รอคอมเม้นเกิน 14 วัน</div>` : '';
+  alertArea.innerHTML =
+    (SIM_TODAY ? `<div class="sim-banner">🧪 โหมดทดสอบ — จำลองวันที่ ${fmtDateTH(SIM_TODAY)}</div>` : '') +
+    (stale.length ? `<div class="alert-banner">⚠️ ${stale.length} งาน รอคอมเม้นเกิน 14 วัน</div>` : '');
 
   document.getElementById('tab-todo').textContent    = `ต้องทำ (${action.length})`;
   document.getElementById('tab-waiting').textContent = `รอลูกค้า (${waiting.length})`;
@@ -311,32 +374,46 @@ function renderAll() {
   const list = document.getElementById('job-list');
   let items = currentTab === 'todo' ? action : currentTab === 'waiting' ? waiting : currentTab === 'docs' ? docs : currentTab === 'cancel' ? cancel : done;
 
-  if (!items.length) {
-    list.innerHTML = `<div class="empty"><div class="empty-icon">📭</div><div class="empty-text">ไม่มีงาน</div></div>`;
-    return;
-  }
+  // ปุ่มเลือกปี (เฉพาะแท็บ จบแล้ว / ยกเลิก)
+  const yearBarHtml = (currentTab === 'done' || currentTab === 'cancel')
+    ? `<div class="year-bar">${years.map(y => `<button class="year-chip ${y===selectedYear?'active':''}" onclick="setYear(${y})">${y}</button>`).join('')}</div>`
+    : '';
 
   // Summary bar for done tab
   let summaryHtml = '';
   if (currentTab === 'done') {
-    const totalDone = done.reduce((s,j) => s + (Number(j.total)||0), 0);
-    const totalAll  = jobs.filter(j => !isCancel(j.status)).reduce((s,j) => s + (Number(j.total)||0), 0);
+    const money = arr => arr.reduce((s,j) => s + (Number(j.total)||0), 0);
+    const totalDone = money(done);
+    const byCust = {};
+    done.forEach(j => { const c = j.cust||'?'; byCust[c] = (byCust[c]||0) + (Number(j.total)||0); });
+    const custRows = Object.entries(byCust).sort((a,b) => b[1] - a[1])
+      .map(([c,v]) => `<div class="sum-cust"><span>${c}</span><span>฿${v.toLocaleString('th-TH')}</span></div>`).join('');
+    const pendingHtml = selectedYear === CUR_YEAR ? `
+        <div class="sum-row" style="padding-top:10px;margin-top:10px;border-top:1px solid var(--border)">
+          <div><div style="font-size:10px;color:var(--amber);text-transform:uppercase;letter-spacing:.06em;font-weight:600">ยอดค้างรับ (งานที่ยังไม่จบ)</div><div style="font-size:11px;color:var(--text3);margin-top:2px">${activeAll.length} งาน</div></div>
+          <div style="font-size:18px;font-weight:700;font-family:'IBM Plex Mono',monospace;color:var(--amber)">฿${money(activeAll).toLocaleString('th-TH')}</div>
+        </div>` : '';
     summaryHtml = `
       <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);padding:14px 16px;margin-bottom:10px">
-        <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--border)">
-          <div><div style="font-size:10px;color:var(--green);text-transform:uppercase;letter-spacing:.06em;font-weight:600">รับเงินแล้ว</div><div style="font-size:11px;color:var(--text3);margin-top:2px">${done.length} งาน</div></div>
+        <div class="sum-row">
+          <div><div style="font-size:10px;color:var(--green);text-transform:uppercase;letter-spacing:.06em;font-weight:600">รับเงินแล้ว ปี ${selectedYear}</div><div style="font-size:11px;color:var(--text3);margin-top:2px">${done.length} งาน</div></div>
           <div style="font-size:22px;font-weight:700;font-family:'IBM Plex Mono',monospace;color:var(--green)">฿${totalDone.toLocaleString('th-TH')}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <div><div style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.06em;font-weight:600">รายได้รวมทั้งหมด</div><div style="font-size:11px;color:var(--text3);margin-top:2px">${jobs.length - cancel.length} งาน</div></div>
-          <div style="font-size:22px;font-weight:700;font-family:'IBM Plex Mono',monospace;color:var(--text2)">฿${totalAll.toLocaleString('th-TH')}</div>
-        </div>
+        ${custRows ? `<div style="padding-top:8px;margin-top:10px;border-top:1px solid var(--border)">${custRows}</div>` : ''}
+        ${pendingHtml}
       </div>
       <div style="display:flex;gap:6px;margin-bottom:12px">
         <button onclick="doneSort='invoice';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='invoice'?'var(--green)':'var(--border)'};background:${doneSort==='invoice'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='invoice'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">เลข Invoice</button>
         <button onclick="doneSort='tax';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='tax'?'var(--green)':'var(--border)'};background:${doneSort==='tax'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='tax'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">ใบกำกับภาษี</button>
         <button onclick="doneSort='cust';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='cust'?'var(--green)':'var(--border)'};background:${doneSort==='cust'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='cust'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">กรุ๊ปลูกค้า</button>
       </div>`;
+  }
+  summaryHtml = yearBarHtml + summaryHtml;
+
+  if (!items.length) {
+    const emptyText = (currentTab === 'done' || currentTab === 'cancel') ? `ไม่มีงานในปี ${selectedYear}` : 'ไม่มีงาน';
+    list.innerHTML = summaryHtml + `<div class="empty"><div class="empty-icon">📭</div><div class="empty-text">${emptyText}</div></div>`;
+    return;
   }
 
   const groups = {};
@@ -393,7 +470,12 @@ function jobCard(j) {
   const isDone = j.status === DONE_STATUS;
 
   // Special flags: billed or paid but job not done yet
-  const today = new Date(); today.setHours(0,0,0,0);
+  const today = NOW(); today.setHours(0,0,0,0);
+
+  // งานที่ยังไม่จบ แต่รับงานมาตั้งแต่ปีก่อน → ป้าย "ต่อจากปี ..."
+  const recvYear = yearFrom(j.receive_date);
+  const isActive = !isDone && !isCancel(j.status);
+  const carryTag = isActive && recvYear && recvYear < CUR_YEAR ? `<span class="carry-tag">↪ ต่อจากปี ${recvYear}</span>` : '';
   const payDate = j.payment_date ? new Date(j.payment_date) : null;
   const isPaid   = !isDone && payDate && payDate <= today;
   const isBilled = !isDone && (j.invoice_date || (payDate && payDate > today));
@@ -441,7 +523,7 @@ function jobCard(j) {
   </div>`;
 
   return `<div class="job-card ${grp} ${isAlert?'alert':''}" style="${borderStyle}" onclick="openDetail('${j.job_id}')">
-    <div class="card-top"><div class="card-meta"><span class="cust-badge">${j.cust||'?'}</span><span class="job-code">${j.job_code||''}</span></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${chipHtml}${whtChip}${billedTag}</div></div>
+    <div class="card-top"><div class="card-meta"><span class="cust-badge">${j.cust||'?'}</span><span class="job-code">${j.job_code||''}</span></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${chipHtml}${whtChip}${billedTag}${carryTag}</div></div>
     <div class="card-name">${j.project_name||'(ไม่มีชื่อ)'}</div>
     <div class="card-detail">${j.contact ? '👤 '+j.contact : ''}</div>
     ${j.missing_info ? `<div class="missing-box">ขาด: ${j.missing_info}</div>` : ''}
@@ -533,11 +615,15 @@ async function doNextStep() {
 
   showLoading();
   try {
-    const res = await apiPost({ action:'updateJob', job_id:j.job_id, status:nextStatus });
+    const payload = { action:'updateJob', job_id:j.job_id, status:nextStatus };
+    // กดจบงาน (รับเงินแล้ว) แต่ยังไม่ได้กรอกวันที่เงินเข้า → ใส่วันนี้ให้ เพื่อให้ยอดเงินนับเข้าปีที่ถูก
+    if (nextStatus === DONE_STATUS && !j.payment_date) payload.payment_date = todayStr();
+    const res = await apiPost(payload);
     if (res.ok) {
       closePage();
+      if (payload.payment_date) j.payment_date = payload.payment_date;
       j.status = nextStatus;
-      j.status_date = new Date().toISOString().slice(0,10);
+      j.status_date = todayStr();
       saveLocal(jobs);
       await syncJobs();
       toast(`อัพเดทเป็น "${nextStatus}" แล้ว ✓`,'ok');
@@ -570,7 +656,7 @@ function addForm() {
     <div class="form-group"><label class="form-label">ชื่อโครงการ *</label><input class="form-input" id="f-name" placeholder="เช่น Pleno Town เอกชัย"></div>
     <div class="form-group"><label class="form-label">ชื่อผู้ติดต่อ</label><input class="form-input" id="f-contact" placeholder="ชื่อ Contact"></div>
     <div class="form-row">
-      <div class="form-group"><label class="form-label">วันที่รับงาน</label><input class="form-input" id="f-recvdate" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+      <div class="form-group"><label class="form-label">วันที่รับงาน</label><input class="form-input" id="f-recvdate" type="date" value="${todayStr()}"></div>
       <div class="form-group"><label class="form-label">มูลค่า (บาท)</label><input class="form-input" id="f-total" type="number" placeholder="0"></div>
     </div>
     <div class="form-group"><label class="form-label">สถานะ PO</label><select class="form-select" id="f-po"><option value="">ยังไม่ออก</option><option value="ออกแล้ว">ออกแล้ว</option></select></div>
@@ -612,7 +698,7 @@ function editForm(j) {
       <input class="form-input" id="e-missing" value="${escHtml(j.missing_info||'')}" placeholder="เช่น ยังขาด CAD">
     </div>
     <div class="form-row">
-      <div class="form-group"><label class="form-label">วันที่รับงาน</label><input class="form-input" id="e-recvdate" type="date" value="${j.receive_date||''}"></div>
+      <div class="form-group"><label class="form-label">วันที่รับงาน</label><input class="form-input" id="e-recvdate" type="date" value="${toDateInput(j.receive_date)}"></div>
       <div class="form-group"><label class="form-label">มูลค่า (บาท)</label><input class="form-input" id="e-total" type="number" value="${j.total||''}"></div>
     </div>
     <div class="form-group"><label class="form-label">สถานะ PO</label><select class="form-select" id="e-po"><option value="" ${j.po_status!=='ออกแล้ว'?'selected':''}>ยังไม่ออก</option><option value="ออกแล้ว" ${j.po_status==='ออกแล้ว'?'selected':''}>ออกแล้ว</option></select></div>
@@ -621,11 +707,11 @@ function editForm(j) {
     <div class="form-row">
       <div class="form-group">
         <label class="form-label">วางบิลวันที่ <button type="button" onclick="document.getElementById('e-invdate').value=''" style="font-size:10px;color:var(--red);background:var(--red-dim);border:none;border-radius:6px;padding:2px 7px;cursor:pointer;margin-left:4px">ล้าง</button></label>
-        <input class="form-input" id="e-invdate" type="date" value="${j.invoice_date||''}">
+        <input class="form-input" id="e-invdate" type="date" value="${toDateInput(j.invoice_date)}">
       </div>
       <div class="form-group">
         <label class="form-label">รับเงินวันที่ <button type="button" onclick="document.getElementById('e-paydate').value=''" style="font-size:10px;color:var(--red);background:var(--red-dim);border:none;border-radius:6px;padding:2px 7px;cursor:pointer;margin-left:4px">ล้าง</button></label>
-        <input class="form-input" id="e-paydate" type="date" value="${j.payment_date||''}">
+        <input class="form-input" id="e-paydate" type="date" value="${toDateInput(j.payment_date)}">
       </div>
     </div>
     <div class="form-group"><label class="form-label">ทวิ 50</label><select class="form-select" id="e-wht"><option value="" ${!j.wht?'selected':''}>ยัง</option><option value="ครบแล้ว" ${j.wht==='ครบแล้ว'?'selected':''}>ครบแล้ว</option></select></div>
@@ -706,13 +792,14 @@ async function submitEdit() {
 
 function setTab(t) {
   currentTab = t;
+  if (t !== 'done' && t !== 'cancel') selectedYear = CUR_YEAR;   // กลับมาแท็บหลักแล้ว ให้ปีกลับเป็นปีปัจจุบัน
   ['todo','waiting','docs','done','cancel'].forEach(id => {
     document.getElementById('tab-'+id).classList.toggle('active', id === t);
   });
   renderAll();
 }
 
-function daysSince(d) { if (!d) return 0; return Math.floor((Date.now()-new Date(d))/86400000); }
+function daysSince(d) { if (!d) return 0; return Math.floor((NOW()-new Date(d))/86400000); }
 function timeAgo() { return new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}); }
 function fmtDateTH(d) {
   if (!d) return '—';
@@ -739,6 +826,8 @@ window.addEventListener('DOMContentLoaded', () => {
   if (cached) { jobs = cached; renderAll(); }
   syncJobs();
 });
+// กลับมาเปิดแอปจากพื้นหลัง (เช่น iPhone) → วาดหน้าใหม่ ให้ปี/จำนวนวันอัปเดต
+document.addEventListener('visibilitychange', () => { if (!document.hidden && jobs.length) renderAll(); });
 </script>
 </body>
 </html>

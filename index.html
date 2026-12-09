@@ -403,6 +403,7 @@ function renderAll() {
         ${pendingHtml}
       </div>
       <div style="display:flex;gap:6px;margin-bottom:12px">
+        <button onclick="doneSort='quote';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='quote'?'var(--green)':'var(--border)'};background:${doneSort==='quote'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='quote'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">ใบเสนอราคา</button>
         <button onclick="doneSort='invoice';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='invoice'?'var(--green)':'var(--border)'};background:${doneSort==='invoice'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='invoice'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">เลข Invoice</button>
         <button onclick="doneSort='tax';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='tax'?'var(--green)':'var(--border)'};background:${doneSort==='tax'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='tax'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">ใบกำกับภาษี</button>
         <button onclick="doneSort='cust';renderAll()" style="flex:1;padding:7px 4px;border-radius:9px;border:1.5px solid ${doneSort==='cust'?'var(--green)':'var(--border)'};background:${doneSort==='cust'?'var(--green-dim)':'var(--bg2)'};color:${doneSort==='cust'?'var(--green)':'var(--text3)'};font-size:11px;font-weight:600;font-family:'Sarabun',sans-serif">กรุ๊ปลูกค้า</button>
@@ -440,7 +441,12 @@ function renderAll() {
       return `<div class="list-section"><div class="section-label">${lbl} <span style="color:var(--text3);font-weight:400">${groups[id].length} งาน</span></div>${groups[id].map(j=>jobCard(j)).join('')}</div>`;
     }).join('');
   } else if (currentTab === 'done') {
-    if (doneSort === 'invoice') {
+    if (doneSort === 'quote') {
+      // เรียงตามเลขใบเสนอราคา ล่าสุดอยู่บน / งานที่ไม่มีเลขใบเสนอราคาไปอยู่ท้าย
+      const qn = j => Number(String(j.quotation_no||'').replace(/\D/g,'')||0);
+      const s = [...items].sort((a,b) => qn(b) - qn(a));
+      list.innerHTML = summaryHtml + `<div class="list-section"><div class="section-label">เรียงตามใบเสนอราคาล่าสุด</div>${s.map(j=>jobCard(j)).join('')}</div>`;
+    } else if (doneSort === 'invoice') {
       const s = [...items].sort((a,b) => (Number(String(b.invoice_no||'').replace(/\D/g,'')||0)) - (Number(String(a.invoice_no||'').replace(/\D/g,'')||0)));
       list.innerHTML = summaryHtml + `<div class="list-section"><div class="section-label">เรียงตาม Invoice ล่าสุด</div>${s.map(j=>jobCard(j)).join('')}</div>`;
     } else if (doneSort === 'tax') {

@@ -638,14 +638,18 @@ async function doNextStep() {
   hideLoading();
 }
 
-// เลขใบเสนอราคาถัดไป = ปีปัจจุบัน + (เลข 3 หลักล่าสุดของปีนั้น + 1) เช่น 2026045 → 2026046 / ขึ้นปีใหม่เริ่ม 2027001
+// เลขใบเสนอราคาถัดไป = ต่อจากเลขล่าสุด (มากสุด) ของทุกงาน เช่น 2026067 → 2026068 / มี 2027001 แล้ว → 2027002
+// ถ้าขึ้นปีใหม่แล้วยังไม่มีเลขของปีนั้น จะเริ่มที่ 001 / ไม่นับเลขที่ปีเกินปีหน้า (กันพิมพ์ผิด เช่น 2072001)
 function nextQuotationNo() {
   if (!jobs.length) return '';                       // ยังไม่มีข้อมูล อย่าเพิ่งเดาเลข
-  const y = String(NOW().getFullYear());
-  let max = 0;
+  const curY = NOW().getFullYear();
+  let y = curY, max = 0;
   jobs.forEach(j => {
     const m = String(j.quotation_no ?? '').trim().match(/^(\d{4})(\d{3})(?!\d)/);
-    if (m && m[1] === y) max = Math.max(max, Number(m[2]));
+    if (!m) return;
+    const qy = Number(m[1]), n = Number(m[2]);
+    if (qy < y || qy > curY + 1) return;
+    if (qy > y) { y = qy; max = n; } else max = Math.max(max, n);
   });
   return y + String(max + 1).padStart(3, '0');
 }

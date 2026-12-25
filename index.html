@@ -638,10 +638,33 @@ async function doNextStep() {
   hideLoading();
 }
 
-function openAddModal() {
+// เลขใบเสนอราคาถัดไป = ปีปัจจุบัน + (เลข 3 หลักล่าสุดของปีนั้น + 1) เช่น 2026045 → 2026046 / ขึ้นปีใหม่เริ่ม 2027001
+function nextQuotationNo() {
+  if (!jobs.length) return '';                       // ยังไม่มีข้อมูล อย่าเพิ่งเดาเลข
+  const y = String(NOW().getFullYear());
+  let max = 0;
+  jobs.forEach(j => {
+    const m = String(j.quotation_no ?? '').trim().match(/^(\d{4})(\d{3})(?!\d)/);
+    if (m && m[1] === y) max = Math.max(max, Number(m[2]));
+  });
+  return y + String(max + 1).padStart(3, '0');
+}
+
+async function openAddModal() {
   document.getElementById('modal-title').textContent = 'เพิ่มงานใหม่';
   document.getElementById('modal-body').innerHTML = addForm();
   document.getElementById('modal-overlay').classList.add('open');
+  const input = document.getElementById('f-quono');
+  const suggested = nextQuotationNo();
+  input.value = suggested;
+  // เช็กข้อมูลล่าสุดจากชีตอีกรอบ เผื่อข้อมูลในเครื่องเก่า — ถ้าพิมพ์แก้เลขเองไปแล้วจะไม่ทับ
+  try {
+    const data = await apiGet('getJobs');
+    if (data.jobs) {
+      jobs = data.jobs; saveLocal(jobs); renderAll();
+      if (input.value === suggested) input.value = nextQuotationNo();
+    }
+  } catch(_) {}
 }
 function openEditModal() {
   document.getElementById('modal-title').textContent = 'แก้ไขงาน';
@@ -660,6 +683,7 @@ function addForm() {
       <div class="form-group"><label class="form-label">รหัสงาน *</label><input class="form-input" id="f-jcode" placeholder="2601"></div>
     </div>
     <div class="form-group"><label class="form-label">ชื่อโครงการ *</label><input class="form-input" id="f-name" placeholder="เช่น Pleno Town เอกชัย"></div>
+    <div class="form-group"><label class="form-label">เลขที่ใบเสนอราคา (ต่อจากเลขล่าสุด)</label><input class="form-input" id="f-quono" placeholder="ใส่ให้อัตโนมัติ"></div>
     <div class="form-group"><label class="form-label">ชื่อผู้ติดต่อ</label><input class="form-input" id="f-contact" placeholder="ชื่อ Contact"></div>
     <div class="form-row">
       <div class="form-group"><label class="form-label">วันที่รับงาน</label><input class="form-input" id="f-recvdate" type="date" value="${todayStr()}"></div>
@@ -708,6 +732,7 @@ function editForm(j) {
       <div class="form-group"><label class="form-label">มูลค่า (บาท)</label><input class="form-input" id="e-total" type="number" value="${j.total||''}"></div>
     </div>
     <div class="form-group"><label class="form-label">สถานะ PO</label><select class="form-select" id="e-po"><option value="" ${j.po_status!=='ออกแล้ว'?'selected':''}>ยังไม่ออก</option><option value="ออกแล้ว" ${j.po_status==='ออกแล้ว'?'selected':''}>ออกแล้ว</option></select></div>
+    <div class="form-group"><label class="form-label">เลขที่ใบเสนอราคา</label><input class="form-input" id="e-quono" value="${escHtml(j.quotation_no||'')}" placeholder="กรอกเลขที่ใบเสนอราคา"></div>
     <div class="form-group"><label class="form-label">เลข Invoice</label><input class="form-input" id="e-invno" value="${escHtml(j.invoice_no||'')}" placeholder="เช่น INV2026001"></div>
     <div class="form-group"><label class="form-label">เลขที่ใบกำกับภาษี</label><input class="form-input" id="e-taxno" value="${escHtml(j.tax_no||'')}" placeholder="เช่น IV2026001"></div>
     <div class="form-row">
@@ -747,11 +772,14 @@ async function submitAdd() {
   const cust = document.getElementById('f-cust').value.trim().toUpperCase();
   const name = document.getElementById('f-name').value.trim();
   if (!cust || !name) { toast('กรุณากรอก Cust. และชื่อโครงการ','err'); return; }
+  const quoNo = document.getElementById('f-quono').value.trim() || nextQuotationNo();
+  const dup = quoNo && jobs.find(j => String(j.quotation_no ?? '').trim() === quoNo);
+  if (dup && !confirm(`เลขใบเสนอราคา ${quoNo} ซ้ำกับงาน "${dup.project_name||''}" — ต้องการใช้เลขนี้ไหม?`)) return;
   showLoading();
   try {
     const res = await apiPost({
       action:'addJob', cust, job_code:document.getElementById('f-jcode').value.trim(),
-      project_name:name, contact:document.getElementById('f-contact').value.trim(),
+      project_name:name, quotation_no:quoNo, contact:document.getElementById('f-contact').value.trim(),
       receive_date:document.getElementById('f-recvdate').value,
       total:document.getElementById('f-total').value||0,
       po_status:document.getElementById('f-po').value,
@@ -779,6 +807,7 @@ async function submitEdit() {
       receive_date:document.getElementById('e-recvdate').value,
       total:document.getElementById('e-total').value||j.total,
       po_status:document.getElementById('e-po').value,
+      quotation_no:document.getElementById('e-quono').value.trim(),
       invoice_no:document.getElementById('e-invno').value.trim(),
       tax_no:document.getElementById('e-taxno').value.trim(),
       invoice_date: document.getElementById('e-invdate').value || '',
